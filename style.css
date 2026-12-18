@@ -77,6 +77,8 @@ button:focus-visible,input:focus-visible,.card:focus-visible{outline:2px solid v
 .flow{column-fill:auto;font-family:var(--bf);color:var(--ink);text-align:justify;hyphens:auto;-webkit-hyphens:auto;overflow-wrap:break-word;orphans:2;widows:2}
 .flow p{margin:0;text-indent:1.35em}
 .flow p.lead{text-indent:0}
+.flow .voice{margin:.85em 0 .1em;text-align:left;font-weight:700;font-size:.92em;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);break-after:avoid;break-inside:avoid}
+.flow .voice:first-child{margin-top:0}
 .flow p.lead::first-letter{float:left;font-family:var(--tf);font-size:3.6em;line-height:.78;padding:.08em .05em 0 0;color:var(--gold)}
 .flow h1.title{margin:.2em 0 0;text-align:center;font-family:var(--tf);font-weight:400;font-size:calc(2.3em*var(--tk));line-height:1.1;color:var(--gold);break-after:avoid}
 .flow h2{margin:1.1em 0 .5em;text-align:center;font-family:var(--tf);font-weight:400;font-size:calc(1.7em*var(--tk));color:var(--accent);break-after:avoid}

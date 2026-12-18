@@ -247,6 +247,11 @@ async function blocksFromHtml(html, id, airy) {
     const iid = `${id}__img${++n}.${blob.type === 'image/png' ? 'png' : 'jpg'}`;
     await putImage(iid, blob); b.id = iid; delete b.src;
   }
+  /* une ligne « [image: nom.jpg] » dans un Word ou un HTML appelle une image placée à côté du fichier */
+  for (const b of out) if (b.t === 'p') {
+    const m = b.x.replace(/<[^>]+>/g, '').trim().match(/^\[image\s*:\s*([^\]]+)\]$/i);
+    if (m) { delete b.x; b.t = 'img'; b.id = m[1].trim().split('/').pop().toLowerCase(); }
+  }
   const blocks = out.filter(b => !b.skip);
   let title = null;
   const f = blocks[0];
@@ -321,7 +326,9 @@ async function importFiles(raw) {
   for (const s of S.stories) {
     if (s.cover && S.images.has(s.cover)) continue;
     const want = s.key.toLowerCase();
-    const hit = [...S.images.keys()].find(k => k.replace(/\.[^.]+$/, '') === want);
+    let hit = [...S.images.keys()].find(k => k.replace(/\.[^.]+$/, '') === want);
+    const n = numOf(s.key);
+    if (!hit && n) hit = [...S.images.keys()].find(k => { const m = /^0*(\d+)\.[a-z0-9]{2,5}$/i.exec(k); return m && m[1] === n; });
     if (hit) { s.cover = hit; await dbPut('stories', s); }
   }
   renderHome(); if (SH.kind === 'music' && SH.cur) SH.cur.refresh();
@@ -567,15 +574,42 @@ const R = { story: null, page: 0, pages: 1, W: 0, H: 0, keep: 0, lockUntil: 0, b
 const bookMode = () => P.fx === 'book';
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/* Numéro de l'histoire : les chiffres au début du nom de fichier (« 01 - Sous la pluie » donne 1). */
+const numOf = key => { const m = /^\s*0*(\d+)/.exec(key || ''); return m ? m[1] : null; };
+const sq = t => t.toLowerCase().replace(/[\s_\-.]+/g, '');
+/* « plage.jpg » dans l'histoire 01 retrouve d'abord « plage.jpg », puis « 01-plage.jpg », « 1 - plage.jpg », « 01_plage.jpg »… */
+function resolveImg(ref, story) {
+  if (!ref) return null;
+  if (S.images.has(ref)) return ref;
+  const n = numOf(story && story.key); if (!n) return null;
+  const rb = ref.replace(/\.[a-z0-9]{2,5}$/i, ''), re = (/\.([a-z0-9]{2,5})$/i.exec(ref) || [])[1];
+  for (const k of S.images.keys()) {
+    const m = /^0*(\d+)[\s_\-.]*(.*?)(?:\.([a-z0-9]{2,5}))?$/i.exec(k);
+    if (m && m[1] === n && sq(m[2]) === sq(rb) && (!re || re === m[3])) return k;
+  }
+  return null;
+}
+const VOICE_RE = /^((?:<(?:em|strong|i|b)>)*)\[([^\]<>\n:]{1,28})\]((?:<\/(?:em|strong|i|b)>)*)(?:&nbsp;|\s)*(?::\s*)?/;
 function flowHTML(s) {
   const cu = s.cover && urlOf(s.cover);
   let h = cu ? `<figure class="cover"><img src="${cu}" alt=""></figure>` : '';
   h += `<h1 class="title">${esc(s.title)}</h1><div class="orn">${ORN}</div>`;
-  let first = true;
+  let first = true, voice = null;
   for (const b of s.blocks) {
-    if (b.t === 'p') { h += `<p${first ? ' class="lead"' : ''}>${b.x}</p>`; first = false; }
+    if (b.t === 'p') {
+      /* [Seb] en début de paragraphe : le prénom n'est affiché que quand la voix change */
+      let x = b.x;
+      const m = x.match(VOICE_RE);
+      if (m) {
+        x = x.slice(m[0].length);
+        const who = m[2].trim();
+        if (!x.replace(/<[^>]+>/g, '').trim()) { if (who.toLowerCase() !== voice) { h += `<div class="voice">${who}</div>`; voice = who.toLowerCase(); } continue; }
+        if (who.toLowerCase() !== voice) { h += `<div class="voice">${who}</div>`; voice = who.toLowerCase(); }
+      }
+      h += `<p${first ? ' class="lead"' : ''}>${x}</p>`; first = false;
+    }
     else if (b.t === 'h') h += `<h2>${b.x}</h2>`;
-    else if (b.t === 'img') { const u = urlOf(b.id); if (u) h += `<figure><img src="${u}" alt=""></figure>`; }
+    else if (b.t === 'img') { const u = urlOf(resolveImg(b.id, s) || b.id); if (u) h += `<figure><img src="${u}" alt=""></figure>`; }
   }
   return h + `<div class="end">${ORN}<span>Fin</span></div>`;
 }
@@ -995,7 +1029,6 @@ $('#lkForgot').onclick = () => {
 $('#lkCancel').onclick = () => { $('#lock').hidden = true; $('#app').removeAttribute('inert'); LK.locked = false; };
 async function wipeAll() {
   for (const n of ['stories', 'images', 'music', 'settings']) { if (db) { try { await req(store(n, 'readwrite').clear()); } catch { /* ignoré */ } } else mem[n].clear(); }
-  try { localStorage.clear(); } catch { /* ignoré */ }
   location.reload();
 }
 addEventListener('keydown', e => {
