@@ -1,6 +1,6 @@
 /* Service worker de Verso : met l'appli en cache pour qu'elle s'ouvre sans connexion.
    Les histoires, images et musiques ne passent jamais par ici : elles restent dans IndexedDB. */
-const CACHE = 'verso-v13';
+const CACHE = 'verso-v16';
 const CORE = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 const LIBS = [
   'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',

@@ -297,6 +297,47 @@ async function parseDocx(buf, id, airy) {
 const countWords = blocks => blocks.reduce((n, b) => n + (b.t === 'img' ? 0 : b.x.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length), 0);
 const cleanTitle = s => s.replace(/^\s*\d+\s*[-_.)]\s*/, '').replace(/[_]+/g, ' ').trim() || s;
 
+/* ================= fichier « Personnalisé » ================= */
+/* Un fichier nommé « Personnalisé » (.docx ou .txt), glissé dans le zip avec les histoires, règle l'accueil :
+   une ligne par réglage, « Réglage : valeur ». Il n'est pris en compte que si l'accueil est encore dans son état
+   d'origine, pour ne jamais écraser des réglages faits ensuite à la main. Les polices et le code ne passent pas par là. */
+const foldKey = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+const isPerso = name => /^personnalis|^perso$/.test(foldKey(baseName(name)));
+async function persoText(f, buf) {
+  if (ext(f.name) === 'docx') return (await mammoth.extractRawText({ arrayBuffer: buf })).value;
+  return decodeText(buf);
+}
+async function applyPerso(text, rep) {
+  const put = {}, warn = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*([^:：=]{2,40}?)\s*[:：=]\s*(.+?)\s*$/.exec(line);
+    if (!m || /^\s*(#|\/\/)/.test(line)) continue;
+    const k = foldKey(m[1]), v = m[2].trim(), fv = foldKey(v);
+    if (/^titre(delaccueil)?$/.test(k)) put.title = v;
+    else if (/^soustitre/.test(k)) put.sub = v;
+    else if (/^(nom|ecran|nomecrancode|nomsurlecrandu?code|nomdelapplication?|application)/.test(k)) put.lockName = v;
+    else if (/^(couleur|palette|theme)/.test(k)) {
+      const hit = Object.entries(PALETTES).find(([id, pl]) => foldKey(pl.name) === fv || id === fv);
+      if (hit) put.palette = hit[0]; else warn.push('couleurs « ' + v + ' »');
+    }
+    else if (/^(photo|image)/.test(k)) put.photo = v;
+    else if (/^verrou/.test(k)) put.lockNow = /veille|immediat|aussitot/.test(fv) ? true : /minute/.test(fv) ? false : (warn.push('verrouillage « ' + v + ' »'), undefined);
+    else if (/^(page|effet|tourn)/.test(k)) { const x = /livre/.test(fv) ? 'book' : /gliss|diapo/.test(fv) ? 'slide' : null; if (x) put.fx = x; else warn.push('pages « ' + v + ' »'); }
+  }
+  let photoKey = null;
+  if ('photo' in put) {
+    const w = foldKey(baseName(put.photo));
+    photoKey = [...S.images.keys()].find(k => foldKey(baseName(k)) === w && !k.startsWith('accueil__')) || null;
+    if (!photoKey) warn.push('photo « ' + put.photo + ' » introuvable dans le zip');
+  } else {
+    photoKey = [...S.images.keys()].find(k => foldKey(baseName(k)) === 'accueil') || null;
+  }
+  for (const k of ['title', 'sub', 'lockName', 'palette', 'lockNow', 'fx']) if (put[k] !== undefined) P[k] = put[k];
+  if (photoKey) P.hero = photoKey;
+  applyTheme(); applyHome(); applyFx(); savePrefs();
+  rep.perso = true; rep.persoWarn = warn;
+}
+
 /* ================= import ================= */
 /* Idempotent : un fichier identique à celui déjà importé est reconnu (empreinte) et sauté.
    Réimporter le zip global après avoir ajouté une histoire ne retraite donc que la nouveauté. */
@@ -308,7 +349,8 @@ async function importFiles(raw) {
   try { files = await expand([...raw], rep); } catch (e) { toast('Ce fichier zip n’a pas pu être ouvert.'); return; }
   const imgs = files.filter(f => IMG_EXT.includes(ext(f.name)));
   const auds = files.filter(f => AUD_EXT.includes(ext(f.name)));
-  const txts = files.filter(f => TEXT_EXT.includes(ext(f.name)));
+  const persoF = files.find(f => TEXT_EXT.includes(ext(f.name)) && isPerso(f.name));
+  const txts = files.filter(f => TEXT_EXT.includes(ext(f.name)) && f !== persoF);
   const total = imgs.length + auds.length + txts.length; let n = 0;
   const step = () => { n++; if (n % 2 === 0 || n === total) toast(`Import en cours… ${n} sur ${total}`, 60000); };
 
@@ -352,6 +394,14 @@ async function importFiles(raw) {
     } catch (e) { rep.err.push(f.name + ' : ' + e.message); }
     step();
   }
+  if (persoF) {
+    try {
+      /* règle : le fichier ne compte que si aucun réglage n'a quitté sa valeur d'origine */
+      const intact = ['title', 'sub', 'lockName', 'palette', 'hero', 'lockNow', 'fx'].every(k => (P[k] ?? null) === (DEF[k] ?? null));
+      if (intact) await applyPerso(await persoText(persoF, await persoF.arrayBuffer()), rep);
+      else rep.persoSkip = true;
+    } catch (e) { rep.err.push(persoF.name + ' : ' + e.message); }
+  }
   /* une image qui porte le nom d'une histoire devient sa couverture */
   for (const s of S.stories) {
     if (s.cover && S.images.has(s.cover)) continue;
@@ -367,8 +417,11 @@ async function importFiles(raw) {
   if (rep.upd) bits.push(`${rep.upd} mise${rep.upd > 1 ? 's' : ''} à jour`);
   if (rep.img) bits.push(`${rep.img} image${rep.img > 1 ? 's' : ''}`);
   if (rep.mus) bits.push(`${rep.mus} musique${rep.mus > 1 ? 's' : ''}`);
+  if (rep.perso) bits.push('personnalisation appliquée');
   let msg = bits.join(', ') || 'Rien de nouveau.';
   if (rep.same) msg += ` ${rep.same} élément${rep.same > 1 ? 's' : ''} déjà à jour.`;
+  if (rep.persoSkip) msg += ' Personnalisé ignoré : l’accueil a déjà été réglé.';
+  if (rep.persoWarn && rep.persoWarn.length) msg += ` À corriger dans Personnalisé : ${rep.persoWarn.join(' ; ')}.`;
   if (rep.err.length) msg += ` Non lus : ${rep.err.slice(0, 2).join(' ; ')}${rep.err.length > 2 ? '…' : ''}`;
   toast(msg, 5600);
 }
@@ -397,7 +450,9 @@ function scheduleUnlock() {
     if (!LK.locked) toast('Une nouvelle histoire est disponible.', 5000);
   }, Math.min(next - Date.now() + 400, 2e9));
 }
+const VERSION = '1.2', VERSION_DATE = '19/12/2026';
 function renderHome() {
+  $('#verNote').textContent = 'Version ' + VERSION + ' · ' + VERSION_DATE;
   const ul = $('#list'); ul.innerHTML = '';
   const list = sorted();
   $('#empty').hidden = list.length > 0;
