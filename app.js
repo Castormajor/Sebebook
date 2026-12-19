@@ -450,7 +450,7 @@ function scheduleUnlock() {
     if (!LK.locked) toast('Une nouvelle histoire est disponible.', 5000);
   }, Math.min(next - Date.now() + 400, 2e9));
 }
-const VERSION = '1.2', VERSION_DATE = '19/12/2026';
+const VERSION = '1.3', VERSION_DATE = '19/12/2026';
 function renderHome() {
   $('#verNote').textContent = 'Version ' + VERSION + ' · ' + VERSION_DATE;
   const ul = $('#list'); ul.innerHTML = '';
@@ -551,6 +551,18 @@ function sheetStyle() {
   });
 }
 
+function sheetMenu() {
+  openSheet('Menu', 'menu', (b, api) => {
+    const items = [
+      ['plus', 'Ajouter des histoires', 'Word, texte, images, musiques ou un zip', sheetAdd],
+      ['music', 'Musique d’ambiance', M.playing ? 'En lecture' : 'À l’arrêt', sheetMusic],
+      ['spark', 'Personnaliser', 'Titre, couleurs, photo, lecture, code', sheetStyle]
+    ];
+    b.innerHTML = '<div class="menu">' + items.map((it, i) =>
+      `<button data-i="${i}"><span class="mi">${svg(it[0], 20)}</span><span><b>${it[1]}</b><small>${it[2]}</small></span></button>`).join('') + '</div>';
+    b.querySelectorAll('[data-i]').forEach(x => x.onclick = () => items[+x.dataset.i][3]());
+  });
+}
 function sheetAdd() {
   openSheet('Ajouter', 'add', (b, api) => {
     b.innerHTML = `
@@ -657,8 +669,8 @@ function musicVol() {
 }
 function setPlaying(v) {
   M.playing = v;
-  $('#btnMusic').classList.toggle('on', v); $('#rPlay').classList.toggle('on', v);
-  $('#btnMusic').innerHTML = svg('music'); $('#rPlay').innerHTML = svg(v ? 'pause' : 'play');
+  $('#btnMenu').classList.toggle('playing', v); $('#rPlay').classList.toggle('on', v);
+  $('#rPlay').innerHTML = svg(v ? 'pause' : 'play');
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = v ? 'playing' : 'paused';
   if (SH.kind === 'music' && SH.cur) SH.cur.refresh();
 }
@@ -1284,9 +1296,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ================= branchements et démarrage ================= */
-$('#btnMusic').onclick = sheetMusic;
-$('#btnStyle').onclick = sheetStyle;
-$('#btnAdd').onclick = sheetAdd;
+$('#btnMenu').onclick = sheetMenu;
+$('#emptyAdd').onclick = sheetAdd;
 $('#rBack').onclick = backFromReader;
 $('#rPlay').onclick = musicToggle;
 $('#rNext').onclick = musicNext;
@@ -1298,8 +1309,7 @@ $('#list').addEventListener('click', e => {
   if (o) openStory(o.dataset.open); else if (m) sheetStory(m.dataset.more);
   else if (l) { const st = S.stories.find(x => x.id === l.dataset.locked); if (st) toast(`Cette histoire se dévoile ${fmtWhen(st.unlock)}.`, 4200); }
 });
-$('#btnAdd').innerHTML = svg('plus', 22) + '<span>Ajouter</span>';
-$('#btnStyle').innerHTML = svg('spark'); $('#btnNotes').innerHTML = svg('note'); $('#rNote').innerHTML = svg('note');
+$('#btnMenu').innerHTML = svg('more'); $('#btnNotes').innerHTML = svg('note'); $('#rNote').innerHTML = svg('note');
 $('#btnNotes').onclick = () => sheetNotes(null);
 $('#rNote').onclick = () => sheetNotes(R.story && R.story.id);
 $('#heroOrn').innerHTML = ORN;
