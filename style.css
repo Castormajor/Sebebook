@@ -1,4 +1,4 @@
-/* Seb e-book : liseuse locale. Les couleurs et polices sont posées par app.js (palettes). */
+/* Verso : lecteur local. Les couleurs et polices sont posées par app.js (palettes). */
 :root{
   --bg:#2b0f1b; --bg2:#3a1727; --page:#33131f;
   --ink:#f5e6e1; --ink2:#c9a9a6; --accent:#e08f9a; --gold:#d9b47a;
@@ -62,7 +62,7 @@ button:focus-visible,input:focus-visible,.card:focus-visible{outline:2px solid v
   font-weight:600;font-size:15px;color:#2a0c14;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--gold)));box-shadow:0 10px 26px rgba(0,0,0,.4);z-index:5}
 
 /* ---------- lecteur ---------- */
-#reader{display:grid;grid-template-rows:auto 1fr auto;background:var(--bg)}
+#reader{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;background:var(--bg)}
 .rbar{display:flex;align-items:center;gap:2px;padding:calc(env(safe-area-inset-top) + 4px) 8px 4px}
 .icon{width:44px;height:44px;display:grid;place-items:center;border-radius:50%;color:var(--ink)}
 .icon.gold{color:var(--gold)}
@@ -177,3 +177,40 @@ input[type=range]{width:100%;accent-color:var(--gold);height:32px}
 
 .lk-bio{min-height:0}
 .link{min-height:44px}
+
+/* ---------- murmure à révéler ---------- */
+.flow .whisper{filter:blur(.34em);-webkit-filter:blur(.34em);cursor:pointer;transition:filter .8s ease,background .8s ease,box-shadow .8s ease;border-radius:.45em;background:color-mix(in srgb,var(--gold) 16%,transparent);box-shadow:0 0 0 .14em color-mix(in srgb,var(--gold) 16%,transparent);-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+.flow .whisper.on{filter:none;-webkit-filter:none;background:transparent;box-shadow:none}
+
+/* ---------- histoire cachée et badge Nouveau ---------- */
+.card.lockcard .thumb{color:var(--gold);background:color-mix(in srgb,var(--gold) 10%,var(--bg2));border:1px dashed color-mix(in srgb,var(--gold) 55%,transparent)}
+.card.lockcard .txt b{font-style:italic;font-weight:600;color:var(--ink2)}
+.txt b em.new{font-style:normal;font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--bg);background:var(--gold);border-radius:99px;padding:2px 8px;margin-left:8px;vertical-align:middle}
+.tracks .tag{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--gold);margin-left:6px}
+
+/* ---------- prochaine histoire : couverture et titre visibles, mais fermée ---------- */
+.card.lockcard.teaser .thumb{position:relative;border:1px solid color-mix(in srgb,var(--gold) 60%,transparent);color:var(--ink)}
+.card.lockcard.teaser .thumb.img{background-size:cover;background-position:center;box-shadow:inset 0 0 0 100px rgba(20,6,14,.28)}
+.card.lockcard.teaser .thumb .padlock{position:absolute;right:-6px;bottom:-6px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--bg);color:var(--gold);border:1px solid color-mix(in srgb,var(--gold) 60%,transparent)}
+.card.lockcard.teaser .txt b{font-style:normal;font-weight:700;color:var(--ink)}
+.card.lockcard.teaser .soon{color:var(--gold);letter-spacing:.06em;text-transform:uppercase;font-size:.84em;font-weight:600}
+
+/* ---------- carnet de notes ---------- */
+.notebox{font:inherit;font-size:16px;line-height:1.5;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:12px 14px;width:100%;resize:vertical;min-height:96px}
+.notes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.notes li{padding:14px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:5px}
+.notes small{font-size:12px;letter-spacing:.05em;color:var(--gold)}
+.notes p{margin:0;font-size:16px;line-height:1.5;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.notes .nq{font-size:14px;color:var(--ink2);font-style:italic}
+.notes .na{font-weight:600}
+.notes .nbtn{display:flex;gap:18px;margin-top:2px}
+.notes .empty-note{color:var(--ink2);font-style:italic;border:0;padding:6px 0}
+.notes .link{min-height:0;font-size:13px;color:var(--ink2);text-decoration:underline;text-underline-offset:3px;padding:6px 0}
+
+/* ---------- question en fin d'histoire ---------- */
+.flow .ask{margin:1.3em 0 .6em;padding:.9em 1em 1em;border:1px solid color-mix(in srgb,var(--gold) 45%,transparent);border-radius:1em;break-inside:avoid;background:color-mix(in srgb,var(--gold) 7%,transparent);text-indent:0;text-align:left}
+.flow .ask-q{margin:0 0 .6em;font-style:italic;text-indent:0;text-align:left;color:var(--ink2)}
+.flow .ask-ch{display:flex;flex-wrap:wrap;gap:.5em}
+.flow .chip{font:inherit;font-size:.82em;color:var(--ink);background:transparent;border:1px solid color-mix(in srgb,var(--gold) 55%,transparent);border-radius:99px;padding:.45em .95em;display:inline-flex;align-items:center;gap:.4em;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.flow .chip.on{background:var(--gold);color:var(--bg);border-color:var(--gold);font-weight:700}
+.flow .chip.pen{border-style:dashed;color:var(--ink2)}

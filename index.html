@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Histoires secrètes</title>
-<meta name="claude:search" content="Liseuse personnelle installable pour lire ses propres histoires sur téléphone. Liste d'histoires, lecture page par page en glissant le doigt, taille du texte réglable, musique d'ambiance aléatoire et page d'accueil personnalisable aux couleurs romantiques. Tout reste sur l'appareil. Aussi appelée e-book ou liseuse.">
+<title>Verso</title>
+  <meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="claude:search" content="Verso : lecteur et carnet personnels, tout reste sur l\'appareil.">
 <meta name="theme-color" content="#2b0f1b">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -19,6 +20,7 @@
   <main id="home" class="view">
     <header class="hero" id="hero">
       <div class="hero-tools">
+        <button class="circle" id="btnNotes" aria-label="Carnet de notes"></button>
         <button class="circle" id="btnMusic" aria-label="Musique d'ambiance"></button>
         <button class="circle" id="btnStyle" aria-label="Personnaliser l'accueil"></button>
       </div>
@@ -40,6 +42,7 @@
       <p id="rTitle"></p>
       <button class="icon gold" id="rPlay" aria-label="Musique"></button>
       <button class="icon gold" id="rNext" aria-label="Morceau suivant"></button>
+      <button class="icon" id="rNote" aria-label="Écrire une note"></button>
       <button class="icon" id="rText" aria-label="Texte et police"><span class="aa">Aa</span></button>
     </header>
     <div id="stage">

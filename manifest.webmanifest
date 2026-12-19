@@ -1,13 +1,13 @@
 {
-  "name": "Histoires secrètes",
-  "short_name": "Histoires secrètes",
-  "description": "Nos histoires, à lire page par page, avec une musique d'ambiance.",
+  "name": "Verso",
+  "short_name": "Verso",
+  "description": "Lecteur et carnet personnels.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#2b0f1b",
-  "theme_color": "#2b0f1b",
+  "background_color": "#26292e",
+  "theme_color": "#26292e",
   "icons": [
     {
       "src": "icon-192.png",

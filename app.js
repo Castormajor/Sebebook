@@ -1,5 +1,5 @@
 'use strict';
-/* Seb e-book : liseuse personnelle.
+/* Verso : lecteur personnel.
    Tout est stocké sur l'appareil (IndexedDB). Rien n'est envoyé nulle part. */
 
 /* ================= utilitaires ================= */
@@ -14,6 +14,8 @@ const natural = (a, b) => a.localeCompare(b, 'fr', { numeric: true, sensitivity:
 
 const ICONS = {
   back: 'M15 5l-7 7 7 7', chev: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18',
+  note: '<path d="M4 20l1.1-4.2L16.6 4.3a2.1 2.1 0 013 3L8.2 18.9z"/><path d="M14.6 6.3l3 3"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
   music: '<path d="M9 18V6.5l10-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
   play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor"/>',
   pause: '<path d="M8.5 5.5v13M15.5 5.5v13" stroke-width="2.6"/>',
@@ -47,10 +49,10 @@ const PALETTES = {
 /* k = facteur de taille pour que chaque police de titre ait une présence comparable */
 const TITLE_FONTS = { 'Great Vibes': 1, 'Dancing Script': .85, 'Italiana': .72, 'Playfair Display': .58, 'Cormorant Garamond': .72 };
 const BODY_FONTS = ['Cormorant Garamond', 'EB Garamond', 'Lora', 'Playfair Display', 'Dancing Script'];
-const DEF = { title: 'Histoires secrètes', sub: 'Seb & Sandy', palette: 'velours', tf: 'Great Vibes', bf: 'Cormorant Garamond', size: 21, lh: 1.55, hero: null, vol: .5, airy: true, seeded: false, fx: 'book', lockNow: false };
+const DEF = { title: 'Mes lectures', sub: '', lockName: 'Verso', palette: 'velours', tf: 'Great Vibes', bf: 'Cormorant Garamond', size: 21, lh: 1.55, hero: null, vol: .5, airy: true, seeded: false, fx: 'book', lockNow: false };
 
 let P = { ...DEF };
-const S = { stories: [], images: new Map(), sig: new Map(), tracks: [] };
+const S = { stories: [], images: new Map(), sig: new Map(), tracks: [], notes: [] };
 
 function applyTheme() {
   const p = PALETTES[P.palette] || PALETTES.velours, r = document.documentElement.style;
@@ -61,9 +63,10 @@ function applyTheme() {
   r.colorScheme = p.dark ? 'dark' : 'light';
   const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = p.bg;
 }
+function applyLockName() { const n = (P.lockName || '').trim() || 'Verso'; $('#lkTitle').textContent = n; $('#curTitle').textContent = n; }
 function applyHome() {
-  $('#heroTitle').textContent = P.title || 'Histoires secrètes';
-  $('#curTitle').textContent = P.title || 'Histoires secrètes';
+  $('#heroTitle').textContent = P.title || 'Mes lectures';
+  applyLockName();
   $('#heroSub').textContent = P.sub || '';
   $('#heroSub').hidden = !P.sub;
   const h = $('#hero'), u = P.hero && urlOf(P.hero);
@@ -75,13 +78,13 @@ function savePrefs() { clearTimeout(saveT); saveT = setTimeout(() => dbPut('sett
 
 /* ================= base locale (IndexedDB) ================= */
 let db = null;
-const mem = { stories: new Map(), images: new Map(), music: new Map(), settings: new Map() };
+const mem = { stories: new Map(), images: new Map(), music: new Map(), settings: new Map(), notes: new Map() };
 const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 function openDB() {
   return new Promise((res, rej) => {
     try {
-      const r = indexedDB.open('seb-ebook', 1);
-      r.onupgradeneeded = () => { for (const n of ['stories', 'images', 'music', 'settings']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); };
+      const r = indexedDB.open('verso', 2);
+      r.onupgradeneeded = () => { for (const n of ['stories', 'images', 'music', 'settings', 'notes']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); };
       r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('blocked'));
     } catch (e) { rej(e); }
   });
@@ -207,6 +210,25 @@ function parsePlain(text, airy) {
   return { title, blocks };
 }
 
+/* --- ligne « [disponible: 14/02/2027] » ou « [disponible: 14/02/2027 18:00] » : histoire cachée jusqu'à cette date --- */
+const UNLOCK_RE = /^\s*\[\s*disponible\s*:\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})(?:\s+(?:à\s+)?(\d{1,2})\s*[:hH]\s*(\d{2})?)?\s*\]\s*$/i;
+function parseUnlock(line) {
+  const m = UNLOCK_RE.exec(String(line).replace(/\u00a0/g, ' ')); if (!m) return null;
+  const d = +m[1], mo = +m[2], y = +m[3], h = +(m[4] || 0), mi = +(m[5] || 0);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return null;
+  const t = new Date(y, mo - 1, d, h, mi, 0, 0).getTime();
+  return isNaN(t) ? null : t;
+}
+function takeUnlockText(text) {
+  const lines = text.split(/\r?\n/); let seen = 0;
+  for (let i = 0; i < lines.length && seen < 3; i++) {
+    if (!lines[i].trim()) continue; seen++;
+    const u = parseUnlock(lines[i]);
+    if (u != null) { lines.splice(i, 1); return { text: lines.join('\n'), unlock: u }; }
+  }
+  return { text, unlock: null };
+}
+
 /* --- HTML (Word converti, ou fichier .html) --- */
 function inl(n) {
   let s = '';
@@ -239,6 +261,12 @@ function walk(node, out, airy) {
 async function blocksFromHtml(html, id, airy) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const out = []; walk(doc.body, out, airy);
+  let unlock = null;
+  for (let i = 0, seen = 0; i < out.length && seen < 3; i++) {
+    if (out[i].t !== 'p') continue; seen++;
+    const u = parseUnlock(out[i].x.replace(/<[^>]+>/g, ''));
+    if (u != null) { unlock = u; out.splice(i, 1); break; }
+  }
   let n = 0;
   for (const b of out) if (b.t === 'img') {
     const m = /^data:([^;]+);base64,(.*)$/.exec(b.src || '');
@@ -256,7 +284,7 @@ async function blocksFromHtml(html, id, airy) {
   let title = null;
   const f = blocks[0];
   if (f && f.t === 'h' && f.lvl <= 2 && blocks.length > 1) { title = f.x.replace(/<[^>]+>/g, ''); blocks.shift(); }
-  return { title, blocks: blocks.map(({ lvl, ...r }) => r) };
+  return { title, unlock, blocks: blocks.map(({ lvl, ...r }) => r) };
 }
 async function parseDocx(buf, id, airy) {
   if (!window.mammoth) throw new Error('Le lecteur Word n’est pas chargé (connexion nécessaire une première fois).');
@@ -310,11 +338,13 @@ async function importFiles(raw) {
       let r;
       if (e === 'docx') r = await parseDocx(buf, id, P.airy);
       else if (e === 'html' || e === 'htm') r = await blocksFromHtml(decodeText(buf), id, P.airy);
-      else r = parsePlain(decodeText(buf), P.airy);
+      else { const tk = takeUnlockText(decodeText(buf)); r = parsePlain(tk.text, P.airy); r.unlock = tk.unlock; }
       if (!r.blocks.length) { rep.err.push(f.name + ' (vide)'); step(); continue; }
       const st = {
         id, key, sig, title: r.title || cleanTitle(key), blocks: r.blocks, words: countWords(r.blocks),
-        cover: old ? old.cover : null, pos: old ? old.pos : 0, added: old ? old.added : Date.now(), updated: Date.now()
+        cover: old ? old.cover : null, pos: old ? old.pos : 0, added: old ? old.added : Date.now(), updated: Date.now(),
+        unlock: r.unlock || null,
+        fresh: !r.unlock ? false : (old && old.unlock === r.unlock ? !!old.fresh : true)
       };
       S.stories = S.stories.filter(s => s.id !== id); S.stories.push(st);
       await dbPut('stories', st);
@@ -345,23 +375,63 @@ async function importFiles(raw) {
 
 /* ================= accueil ================= */
 function sorted() { return [...S.stories].sort((a, b) => natural(a.key, b.key)); }
+const isLocked = s => !!(s.unlock && s.unlock > Date.now());
+function fmtWhen(ts) {
+  const d = new Date(ts), now = new Date();
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const n = Math.round((day(d) - day(now)) / 864e5);
+  const hh = d.getHours(), mm = d.getMinutes();
+  const hour = (hh || mm) ? ` à ${hh} h${mm ? ' ' + String(mm).padStart(2, '0') : ''}` : '';
+  if (n <= 0) return `aujourd’hui${hour || ' à minuit'}`;
+  if (n === 1) return `demain${hour}`;
+  const date = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+  return `le ${date}${hour}${n >= 2 ? ` (dans ${n} jours)` : ''}`;
+}
+let unlockTimer = 0;
+function scheduleUnlock() {
+  clearTimeout(unlockTimer);
+  const next = Math.min(...S.stories.filter(isLocked).map(s => s.unlock));
+  if (!isFinite(next)) return;
+  unlockTimer = setTimeout(() => {
+    renderHome();
+    if (!LK.locked) toast('Une nouvelle histoire est disponible.', 5000);
+  }, Math.min(next - Date.now() + 400, 2e9));
+}
 function renderHome() {
   const ul = $('#list'); ul.innerHTML = '';
   const list = sorted();
   $('#empty').hidden = list.length > 0;
-  $('#shelfCount').textContent = list.length ? `${list.length} histoire${list.length > 1 ? 's' : ''}` : '';
+  const hidden = list.filter(isLocked).length, shown = list.length - hidden;
+  $('#shelfCount').textContent = list.length ? `${shown} histoire${shown > 1 ? 's' : ''}${hidden ? ` · ${hidden} à venir` : ''}` : '';
+  const nextLocked = list.filter(isLocked).sort((a, b) => a.unlock - b.unlock)[0];
   for (const s of list) {
-    const mins = Math.max(1, Math.round(s.words / 200));
-    const state = s.pos > .97 ? 'Lue' : s.pos > .02 ? `Reprise à ${Math.round(s.pos * 100)} %` : 'Nouvelle';
-    const cu = s.cover && urlOf(s.cover);
     const li = el('li');
+    if (isLocked(s) && s === nextLocked) {
+      const cu = s.cover && urlOf(s.cover);
+      li.innerHTML = `<button class="card lockcard teaser" data-locked="${s.id}" aria-label="${esc(s.title)}, disponible ${fmtWhen(s.unlock)}">
+          <span class="thumb${cu ? ' img' : ''}" ${cu ? `style="background-image:url('${cu}')"` : ''}>${cu ? '' : esc((s.title[0] || '').toUpperCase())}<i class="padlock">${svg('lock', 16)}</i></span>
+          <span class="txt"><b>${esc(s.title)}</b><small><span class="soon">Prochaine histoire</span> · Disponible ${fmtWhen(s.unlock)}</small></span></button>
+        <button class="more" data-more="${s.id}" aria-label="Options de ${esc(s.title)}">${svg('more')}</button>`;
+      ul.appendChild(li); continue;
+    }
+    if (isLocked(s)) {
+      li.innerHTML = `<button class="card lockcard" data-locked="${s.id}" aria-label="Histoire cachée, disponible ${fmtWhen(s.unlock)}">
+          <span class="thumb">${svg('lock', 26)}</span>
+          <span class="txt"><b>Une histoire arrive</b><small>Disponible ${fmtWhen(s.unlock)}</small></span></button>
+        <button class="more" data-more="${s.id}" aria-label="Options de l’histoire cachée">${svg('more')}</button>`;
+      ul.appendChild(li); continue;
+    }
+    const mins = Math.max(1, Math.round(s.words / 200));
+    const state = s.fresh ? 'Nouvelle' : s.pos > .97 ? 'Lue' : s.pos > .02 ? `Reprise à ${Math.round(s.pos * 100)} %` : 'Nouvelle';
+    const cu = s.cover && urlOf(s.cover);
     li.innerHTML = `<button class="card" data-open="${s.id}">
         <span class="thumb${cu ? ' img' : ''}" ${cu ? `style="background-image:url('${cu}')"` : ''}>${esc((s.title[0] || '').toUpperCase())}</span>
-        <span class="txt"><b>${esc(s.title)}</b><small>${mins} min de lecture · ${state}</small></span></button>
+        <span class="txt"><b>${esc(s.title)}${s.fresh ? '<em class="new">Nouveau</em>' : ''}</b><small>${mins} min de lecture · ${state}</small></span></button>
       <button class="more" data-more="${s.id}" aria-label="Options de ${esc(s.title)}">${svg('more')}</button>
       <i class="prog" style="width:${Math.round(clamp(s.pos, 0, 1) * 100)}%"></i>`;
     ul.appendChild(li);
   }
+  scheduleUnlock();
 }
 
 /* ================= feuilles (panneaux du bas) ================= */
@@ -392,6 +462,8 @@ function sheetStyle() {
     b.innerHTML = `
       <label class="fld"><span>Titre de l'accueil</span><input type="text" id="pt" maxlength="40" value="${esc(P.title)}"></label>
       <label class="fld"><span>Sous-titre</span><input type="text" id="ps" maxlength="60" value="${esc(P.sub)}"></label>
+      <label class="fld"><span>Nom sur l'écran du code</span><input type="text" id="pl" maxlength="24" value="${esc(P.lockName || 'Verso')}"></label>
+      <p class="note">Le nom sous l'icône est fixé à l'installation. Celui-ci apparaît sur l'écran du code et dans la liste des applis récentes.</p>
       <div class="fld"><span>Couleurs</span><div class="swatches">${Object.entries(PALETTES).map(([k, p]) =>
         `<button class="sw" data-pal="${k}" aria-pressed="${P.palette === k}"><i style="--a:${p.bg};--b:${p.accent}"></i>${p.name}</button>`).join('')}</div></div>
       <div class="fld"><span>Police des titres</span><div class="chips">${Object.keys(TITLE_FONTS).map(f =>
@@ -406,6 +478,7 @@ function sheetStyle() {
       <p class="note"><b>Tout reste sur ce téléphone.</b> Les histoires, images et musiques sont stockées dans l'appli, sans serveur ni compte.</p>`;
     b.querySelector('#pt').oninput = e => { P.title = e.target.value; applyHome(); savePrefs(); };
     b.querySelector('#ps').oninput = e => { P.sub = e.target.value; applyHome(); savePrefs(); };
+    b.querySelector('#pl').oninput = e => { P.lockName = e.target.value; applyLockName(); savePrefs(); };
     b.querySelectorAll('[data-pal]').forEach(x => x.onclick = () => { P.palette = x.dataset.pal; applyTheme(); savePrefs(); api.refresh(); relayoutSoon(); });
     b.querySelectorAll('[data-tf]').forEach(x => x.onclick = () => { P.tf = x.dataset.tf; applyTheme(); savePrefs(); api.refresh(); relayoutSoon(); });
     b.querySelectorAll('[data-bf]').forEach(x => x.onclick = () => { P.bf = x.dataset.bf; applyTheme(); savePrefs(); api.refresh(); relayoutSoon(); });
@@ -440,8 +513,64 @@ function sheetAdd() {
   });
 }
 
+/* ================= carnet de notes ================= */
+const noteDate = ts => new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(ts));
+async function noteAdd(n) { n.id = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); n.ts = Date.now(); S.notes.push(n); await dbPut('notes', n); return n; }
+async function noteDel(id) { S.notes = S.notes.filter(x => x.id !== id); await dbDel('notes', id); }
+const storyName = id => { const s = id && S.stories.find(x => x.id === id); return s && !isLocked(s) ? s.title : ''; };
+function sheetNotes(storyId) {
+  openSheet('Carnet', 'notes', b => {
+    const st = storyId && S.stories.find(x => x.id === storyId);
+    b.innerHTML = `${st ? `<p class="note">À propos de « ${esc(st.title)} »</p>` : ''}
+      <textarea id="nt" class="notebox" rows="4" maxlength="4000" placeholder="${st ? 'Un mot sur cette histoire…' : 'Écrire une note…'}"></textarea>
+      <div class="row"><button class="btn" id="na">Ajouter au carnet</button></div>
+      <ul class="notes" id="nl"></ul>`;
+    const list = b.querySelector('#nl'), box = b.querySelector('#nt');
+    const draw = () => {
+      list.innerHTML = '';
+      const all = [...S.notes].sort((a, c) => c.ts - a.ts);
+      if (!all.length) { list.innerHTML = '<li class="empty-note">Rien d’écrit pour l’instant.</li>'; return; }
+      for (const n of all) {
+        const li = el('li'); let sure = false;
+        const t = storyName(n.story);
+        li.innerHTML = `<small>${noteDate(n.ts)}${t ? ` · ${esc(t)}` : ''}</small>
+          ${n.q ? `<p class="nq">${esc(n.q)}</p>` : ''}${n.a ? `<p class="na">${esc(n.a)}</p>` : ''}
+          ${n.text ? `<p class="nt">${esc(n.text)}</p>` : ''}
+          <div class="nbtn">${n.text ? '<button class="link" data-ed>Modifier</button>' : ''}<button class="link" data-del>Supprimer</button></div>`;
+        li.querySelector('[data-del]').onclick = async e => {
+          if (!sure) { sure = true; e.target.textContent = 'Confirmer'; return; }
+          await noteDel(n.id); draw(); syncAsk();
+        };
+        const ed = li.querySelector('[data-ed]');
+        if (ed) ed.onclick = () => {
+          const p = li.querySelector('.nt'); const ta = el('textarea', 'notebox'); ta.rows = 4; ta.maxLength = 4000; ta.value = n.text;
+          const sv = el('button', 'btn ghost', 'Enregistrer'); p.replaceWith(ta); ed.replaceWith(sv); ta.focus();
+          sv.onclick = async () => { const v = ta.value.trim(); if (!v) return; n.text = v; await dbPut('notes', n); draw(); };
+        };
+        list.appendChild(li);
+      }
+    };
+    b.querySelector('#na').onclick = async () => {
+      const v = box.value.trim(); if (!v) { box.focus(); return; }
+      await noteAdd({ text: v, story: st ? st.id : null }); box.value = ''; draw(); toast('Ajouté au carnet.', 1800);
+    };
+    draw();
+  });
+}
+
 function sheetStory(id) {
   const s = S.stories.find(x => x.id === id); if (!s) return;
+  if (isLocked(s)) {
+    openSheet(s === S.stories.filter(isLocked).sort((a, b) => a.unlock - b.unlock)[0] ? s.title : 'Histoire cachée', 'story', b => {
+      let sure = false;
+      b.innerHTML = `<p class="note">Cette histoire se dévoile ${fmtWhen(s.unlock)}. Elle reste fermée jusque-là.</p><div class="row"><button class="btn danger" id="dl">Supprimer</button></div>`;
+      b.querySelector('#dl').onclick = async e => {
+        if (!sure) { sure = true; e.target.textContent = 'Confirmer la suppression'; return; }
+        await dropImages(s.id + '__'); S.stories = S.stories.filter(x => x.id !== s.id); await dbDel('stories', s.id); renderHome(); closeSheet(); toast('Histoire supprimée.');
+      };
+    });
+    return;
+  }
   openSheet('Cette histoire', 'story', (b, api) => {
     let sure = false;
     b.innerHTML = `
@@ -465,7 +594,7 @@ function sheetStory(id) {
 }
 
 /* ================= musique ================= */
-const M = { a: new Audio(), cur: null, url: null, playing: false, gen: null };
+const M = { a: new Audio(), cur: null, url: null, playing: false, gen: null, scope: null };
 M.a.preload = 'auto';
 function musicVol() {
   M.a.volume = P.vol;
@@ -481,24 +610,55 @@ function setPlaying(v) {
 function mediaMeta() {
   if (!('mediaSession' in navigator)) return;
   try {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: M.cur ? M.cur.name : 'Ambiance', artist: P.title || 'Histoires secrètes' });
+    navigator.mediaSession.metadata = new MediaMetadata({ title: M.cur ? M.cur.name : 'Ambiance', artist: P.title || 'Mes lectures' });
     navigator.mediaSession.setActionHandler('play', () => musicToggle());
     navigator.mediaSession.setActionHandler('pause', () => musicToggle());
     navigator.mediaSession.setActionHandler('nexttrack', () => musicNext());
   } catch { /* non pris en charge */ }
 }
+/* Un morceau dont le nom commence par un numéro est réservé à l'histoire du même numéro. Les autres forment la réserve générale. */
+const trackNum = t => numOf(t.name);
+function pool() {
+  const all = S.tracks; if (!all.length) return [];
+  if (M.scope) { const own = all.filter(t => trackNum(t) === M.scope); if (own.length) return own; }
+  const gen = all.filter(t => !trackNum(t));
+  return gen.length ? gen : all;
+}
 function pickTrack() {
-  const t = S.tracks; if (t.length === 1) return t[0];
+  const t = pool(); if (t.length === 1) return t[0];
   let c; do { c = t[Math.floor(Math.random() * t.length)]; } while (M.cur && c.id === M.cur.id);
   return c;
 }
-async function musicNext() {
-  stopGen();
-  if (!S.tracks.length) { startGen(); return; }
-  const t = pickTrack();
+async function playTrack(t, fade) {
   if (M.url) URL.revokeObjectURL(M.url);
-  M.cur = t; M.url = URL.createObjectURL(t.blob); M.a.src = M.url; musicVol(); mediaMeta();
-  try { await M.a.play(); setPlaying(true); } catch { setPlaying(false); toast('Touche le bouton musique pour lancer le son.'); }
+  M.cur = t; M.url = URL.createObjectURL(t.blob); M.a.src = M.url; mediaMeta();
+  M.a.volume = fade ? 0 : P.vol;
+  try {
+    await M.a.play(); setPlaying(true);
+    if (fade) rampVol(P.vol, 700);
+  } catch { M.a.volume = P.vol; setPlaying(false); toast('Touche le bouton musique pour lancer le son.'); }
+}
+let rampT = 0;
+function rampVol(to, ms, done) {
+  clearInterval(rampT);
+  const from = M.a.volume, t0 = performance.now();
+  rampT = setInterval(() => {
+    const k = clamp((performance.now() - t0) / ms, 0, 1);
+    M.a.volume = clamp(from + (to - from) * k, 0, 1);
+    if (k >= 1) { clearInterval(rampT); done && done(); }
+  }, 40);
+}
+async function musicNext() {
+  stopGen(); clearInterval(rampT);
+  if (!S.tracks.length) { startGen(); return; }
+  await playTrack(pickTrack(), false);
+}
+/* à l'ouverture ou à la fermeture d'une histoire : si la musique joue et que le morceau en cours n'appartient plus à la bonne réserve, fondu vers un morceau qui convient. */
+function syncScope() {
+  if (!M.playing || !M.cur || M.cur.id === 'gen' || !S.tracks.length) return;
+  if (pool().some(t => t.id === M.cur.id)) return;
+  const next = pickTrack();
+  rampVol(0, 450, () => playTrack(next, true));
 }
 function musicToggle() {
   if (M.playing) { M.a.pause(); stopGen(); setPlaying(false); return; }
@@ -554,9 +714,9 @@ function sheetMusic() {
         <div class="np"><b>${esc(name)}</b><small>${S.tracks.length ? `${S.tracks.length} morceau${S.tracks.length > 1 ? 'x' : ''}, ordre aléatoire` : 'Ambiance intégrée, en attendant tes morceaux'}</small></div>
         <button class="icon gold" id="nx" aria-label="Morceau suivant">${svg('skip', 26)}</button></div>
       <label class="fld"><span>Volume</span><input type="range" id="vol" min="0" max="1" step="0.01" value="${P.vol}"></label>
-      ${S.tracks.length ? `<ul class="tracks">${S.tracks.map(t => `<li><span>${esc(t.name)}</span><button class="icon" data-del="${esc(t.id)}" aria-label="Retirer ${esc(t.name)}">${svg('trash', 20)}</button></li>`).join('')}</ul>` : ''}
+      ${S.tracks.length ? `<ul class="tracks">${S.tracks.map(t => `<li><span>${esc(t.name)}${trackNum(t) ? ` <small class="tag">histoire ${trackNum(t)}</small>` : ''}</span><button class="icon" data-del="${esc(t.id)}" aria-label="Retirer ${esc(t.name)}">${svg('trash', 20)}</button></li>`).join('')}</ul>` : ''}
       <button class="btn ghost" id="am">Ajouter des musiques</button>
-      <p class="note">Des fichiers .mp3 libres de droits suffisent. Ils se lancent au hasard et s'enchaînent tout seuls pendant que tu lis.</p>`;
+      <p class="note">Des fichiers .mp3 libres de droits suffisent. Ils se lancent au hasard et s'enchaînent tout seuls pendant que tu lis. Un morceau dont le nom commence par un numéro (« 03 - Piano doux ») ne joue que dans l'histoire du même numéro. Les autres jouent partout.</p>`;
     b.querySelector('#pp').onclick = musicToggle;
     b.querySelector('#nx').onclick = musicNext;
     b.querySelector('#vol').oninput = e => { P.vol = +e.target.value; musicVol(); savePrefs(); };
@@ -589,7 +749,34 @@ function resolveImg(ref, story) {
   }
   return null;
 }
-const VOICE_RE = /^((?:<(?:em|strong|i|b)>)*)\[([^\]<>\n:]{1,28})\]((?:<\/(?:em|strong|i|b)>)*)(?:&nbsp;|\s)*(?::\s*)?/;
+const VOICE_RE = /^((?:<(?:em|strong|i|b)>)*)\[([^\]<>\n:/]{1,28})\]((?:<\/(?:em|strong|i|b)>)*)(?:&nbsp;|\s)*(?::\s*)?/;
+/* [murmure]…[/murmure] : passage flouté, qu'on touche pour le lire */
+/* [question: texte | choix 1 | choix 2] : une question à la fin d'une histoire, on touche une réponse */
+const plainOf = h => { const d = document.createElement('div'); d.innerHTML = h; return d.textContent.replace(/\u00a0/g, ' ').trim(); };
+const ASK_RE = /^\[\s*question\s*:\s*([\s\S]+?)\s*\]$/i;
+function askHTML(txt, s) {
+  const parts = txt.split('|').map(x => x.trim()).filter(Boolean); const q = parts.shift(); if (!q) return '';
+  const done = S.notes.find(n => n.story === s.id && n.q === q && n.a);
+  return `<div class="ask" data-q="${esc(q)}"><p class="ask-q">${esc(q)}</p><div class="ask-ch">${
+    parts.slice(0, 6).map(a => `<button class="chip${done && done.a === a ? ' on' : ''}" data-a="${esc(a)}">${esc(a)}</button>`).join('')
+  }<button class="chip pen" data-write>${svg('note', 15)}<span>Écrire un mot</span></button></div></div>`;
+}
+async function chipTap(k) {
+  const box = k.closest('.ask'), s = R.story; if (!s) return;
+  if (k.hasAttribute('data-write')) { sheetNotes(s.id); return; }
+  const q = box.dataset.q, a = k.dataset.a, old = S.notes.find(n => n.story === s.id && n.q === q && n.a);
+  if (old) await noteDel(old.id);
+  if (!old || old.a !== a) { await noteAdd({ story: s.id, q, a }); toast('Noté dans le carnet.', 1800); }
+  syncAsk();
+}
+function syncAsk() {
+  const s = R.story; if (!s) return;
+  for (const box of document.querySelectorAll('#flow .ask')) {
+    const done = S.notes.find(n => n.story === s.id && n.q === box.dataset.q && n.a);
+    for (const c of box.querySelectorAll('.chip[data-a]')) c.classList.toggle('on', !!done && done.a === c.dataset.a);
+  }
+}
+const whisper = x => x.replace(/\[murmure\]([\s\S]*?)\[\/murmure\]/gi, '<span class="whisper" role="button" tabindex="0" aria-label="Passage à révéler">$1</span>').replace(/\[\/?murmure\]/gi, '');
 function flowHTML(s) {
   const cu = s.cover && urlOf(s.cover);
   let h = cu ? `<figure class="cover"><img src="${cu}" alt=""></figure>` : '';
@@ -597,16 +784,19 @@ function flowHTML(s) {
   let first = true, voice = null;
   for (const b of s.blocks) {
     if (b.t === 'p') {
-      /* [Seb] en début de paragraphe : le prénom n'est affiché que quand la voix change */
+      /* [Prénom] en début de paragraphe : le prénom n'est affiché que quand la voix change */
       let x = b.x;
-      const m = x.match(VOICE_RE);
+      const aq = ASK_RE.exec(plainOf(x));
+      if (aq) { h += askHTML(aq[1], s); continue; }
+      let m = x.match(VOICE_RE);
+      if (m && m[2].trim().toLowerCase() === 'murmure') m = null;
       if (m) {
         x = x.slice(m[0].length);
         const who = m[2].trim();
         if (!x.replace(/<[^>]+>/g, '').trim()) { if (who.toLowerCase() !== voice) { h += `<div class="voice">${who}</div>`; voice = who.toLowerCase(); } continue; }
         if (who.toLowerCase() !== voice) { h += `<div class="voice">${who}</div>`; voice = who.toLowerCase(); }
       }
-      h += `<p${first ? ' class="lead"' : ''}>${x}</p>`; first = false;
+      h += `<p${first ? ' class="lead"' : ''}>${whisper(x)}</p>`; first = false;
     }
     else if (b.t === 'h') h += `<h2>${b.x}</h2>`;
     else if (b.t === 'img') { const u = urlOf(resolveImg(b.id, s) || b.id); if (u) h += `<figure><img src="${u}" alt=""></figure>`; }
@@ -615,7 +805,10 @@ function flowHTML(s) {
 }
 async function openStory(id) {
   const s = S.stories.find(x => x.id === id); if (!s) return;
+  if (isLocked(s)) { toast(`Cette histoire se dévoile ${fmtWhen(s.unlock)}.`, 4200); return; }
+  if (s.fresh) { s.fresh = false; dbPut('stories', s); }
   R.story = s; R.keep = clamp(s.pos || 0, 0, 1);
+  M.scope = numOf(s.key); syncScope();
   $('#rTitle').textContent = s.title;
   $('#flow').innerHTML = flowHTML(s);
   $('#home').hidden = true; $('#reader').hidden = false;
@@ -624,7 +817,7 @@ async function openStory(id) {
 }
 function closeReader() {
   if ($('#reader').hidden) return;
-  endTurn(); $('#reader').hidden = true; $('#home').hidden = false; R.story = null; renderHome();
+  endTurn(); $('#reader').hidden = true; $('#home').hidden = false; R.story = null; M.scope = null; syncScope(); renderHome();
 }
 function backFromReader() { if (history.state && history.state.r) history.back(); else closeReader(); }
 addEventListener('popstate', closeReader);
@@ -752,6 +945,8 @@ function turn(d) {
     });
   }, { passive: true });
   sc.addEventListener('click', e => {
+    const w = e.target.closest('.whisper'); if (w) { w.classList.toggle('on'); return; }
+    const ck = e.target.closest('.chip'); if (ck) { chipTap(ck); return; }
     if (bookMode()) return;
     const x = e.clientX - sc.getBoundingClientRect().left;
     if (x < R.W * .22) turn(-1); else if (x > R.W * .78) turn(1);
@@ -783,7 +978,7 @@ function turn(d) {
     if (!g || e.pointerId !== g.id) return;
     const gg = g; g = null;
     if (!gg.started) {                                    /* simple toucher : bords = page suivante / précédente */
-      if (!cancelled && bookMode() && performance.now() - gg.t < 500 && Math.abs(e.clientX - gg.x) < 10 && Math.abs(e.clientY - gg.y) < 10) {
+      if (!cancelled && bookMode() && !(e.target.closest && e.target.closest('.whisper,.ask')) && performance.now() - gg.t < 500 && Math.abs(e.clientX - gg.x) < 10 && Math.abs(e.clientY - gg.y) < 10) {
         const x = e.clientX - sc.getBoundingClientRect().left;
         if (x < R.W * .22) turn(-1); else if (x > R.W * .78) turn(1);
       }
@@ -835,29 +1030,13 @@ function sheetText() {
   });
 }
 
-/* ================= histoire d'exemple ================= */
-const SAMPLE = [
-  'Il pleuvait depuis le matin quand Claire a trouvé la lettre. Elle était glissée entre deux livres, sur l’étagère du salon, à un endroit où personne n’aurait pensé à regarder. Une enveloppe crème, un peu froissée, avec son prénom à l’encre bleue.',
-  'Elle a hésité. Dehors, la gouttière répétait la même note et le café refroidissait sur la table basse. Elle s’est assise sur le rebord de la fenêtre, les genoux remontés, et a ouvert l’enveloppe du pouce, sans la déchirer.',
-  '« Tu liras ça un dimanche, puisque tu ne lis jamais rien en semaine. »',
-  'Elle a souri. Il la connaissait trop bien, et c’était son plus gros défaut.',
-  '« Je voulais te dire des choses que je n’arrive pas à dire en face. Tu me regardes, et toutes mes phrases se perdent quelque part entre tes yeux et le bout de mes doigts. »',
-  'Elle a relu la phrase deux fois. Dans la rue, une voiture est passée en soulevant l’eau des caniveaux. Au-dessus, quelqu’un a ouvert une fenêtre et l’a refermée aussitôt.',
-  '« Alors voilà. J’aime ta façon de laisser les portes entrouvertes. J’aime que tu fredonnes sans t’en rendre compte, toujours faux, toujours la même chanson. J’aime le creux que tu laisses sur l’oreiller, et ta main froide qui cherche la mienne avant de dormir. »',
-  'Dans l’appartement, l’horloge a sonné trois heures. Claire a posé la lettre sur ses genoux. Elle avait envie de rire et de pleurer en même temps, et elle ne savait pas laquelle des deux gagnerait.',
-  'Il restait une dernière ligne, plus petite, écrite après coup avec une encre un peu différente.',
-  '« Si tu es arrivée jusqu’ici, retourne-toi. »',
-  'Elle s’est retournée lentement. Il se tenait dans l’encadrement de la porte, les cheveux mouillés, un sachet de la boulangerie à la main, l’air d’un homme qui n’avait pas prévu de se faire surprendre.',
-  '« Je t’avais dit que je savais écrire », a-t-il murmuré.',
-  '« Tu m’avais dit que tu ne savais rien dire », a-t-elle répondu.',
-  '« Ça revient au même. »',
-  'Il a posé le sachet sur la table. Elle a replié la lettre avec soin et l’a remise là où elle l’avait trouvée, entre les deux livres, pour la relire un autre dimanche.'
-];
-async function seed() {
-  const blocks = SAMPLE.map(x => ({ t: 'p', x: esc(x) }));
-  const st = { id: 'exemple-la-lettre-du-dimanche', key: '00 - La lettre du dimanche', title: 'La lettre du dimanche', blocks, words: countWords(blocks), cover: null, pos: 0, added: Date.now(), updated: Date.now(), sample: true };
-  S.stories.push(st); await dbPut('stories', st);
-  P.seeded = true; savePrefs();
+/* ================= aperçu (contenu de démonstration facultatif) ================= */
+function loadDemo() {
+  return new Promise(r => {
+    const sc = document.createElement('script'); sc.src = 'demo.js';
+    sc.onload = () => r(typeof demoRun === 'function'); sc.onerror = () => r(false);
+    document.head.appendChild(sc);
+  });
 }
 
 /* ================= code d'ouverture ================= */
@@ -912,7 +1091,7 @@ function paintLock(msg, bad) {
 function lockShow(mode, cancelable) {
   LK.mode = mode; LK.buf = ''; LK.first = ''; LK.locked = true;
   $('#lock').hidden = false; $('#app').setAttribute('inert', '');
-  $('#lkTitle').textContent = P.title || 'Histoires secrètes';
+  applyLockName();
   $('#lkForgot').hidden = mode.startsWith('setup'); $('#lkCancel').hidden = !cancelable;
   $('#lkBio').hidden = !(LK.bio && mode === 'verify');
   paintLock(); waitIfNeeded();
@@ -983,7 +1162,7 @@ async function bioAvailable() {
 async function bioEnable() {
   const cred = await navigator.credentials.create({ publicKey: {
     challenge: crypto.getRandomValues(new Uint8Array(32)),
-    rp: { name: P.title || 'Histoires secrètes' },
+    rp: { name: P.lockName || 'Verso' },
     user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'lecteur', displayName: 'Lecteur' },
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
     authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
@@ -1028,13 +1207,14 @@ $('#lkForgot').onclick = () => {
 };
 $('#lkCancel').onclick = () => { $('#lock').hidden = true; $('#app').removeAttribute('inert'); LK.locked = false; };
 async function wipeAll() {
-  for (const n of ['stories', 'images', 'music', 'settings']) { if (db) { try { await req(store(n, 'readwrite').clear()); } catch { /* ignoré */ } } else mem[n].clear(); }
+  for (const n of ['stories', 'images', 'music', 'settings', 'notes']) { if (db) { try { await req(store(n, 'readwrite').clear()); } catch { /* ignoré */ } } else mem[n].clear(); }
   location.reload();
 }
 addEventListener('keydown', e => {
   if ($('#lock').hidden) return;
   if (/^\d$/.test(e.key)) lockKey(e.key); else if (e.key === 'Backspace') lockKey('del');
 });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#home').hidden) renderHome(); });
 /* au retour de l'arrière-plan : voile immédiat (capture d'écran des applis récentes), verrou après 1 minute */
 document.addEventListener('visibilitychange', () => {
   if (!LK.doc) return;
@@ -1059,11 +1239,14 @@ $('#rText').onclick = sheetText;
 $('#rPrev').onclick = () => turn(-1);
 $('#rForw').onclick = () => turn(1);
 $('#list').addEventListener('click', e => {
-  const o = e.target.closest('[data-open]'), m = e.target.closest('[data-more]');
+  const o = e.target.closest('[data-open]'), m = e.target.closest('[data-more]'), l = e.target.closest('[data-locked]');
   if (o) openStory(o.dataset.open); else if (m) sheetStory(m.dataset.more);
+  else if (l) { const st = S.stories.find(x => x.id === l.dataset.locked); if (st) toast(`Cette histoire se dévoile ${fmtWhen(st.unlock)}.`, 4200); }
 });
 $('#btnAdd').innerHTML = svg('plus', 22) + '<span>Ajouter</span>';
-$('#btnStyle').innerHTML = svg('spark');
+$('#btnStyle').innerHTML = svg('spark'); $('#btnNotes').innerHTML = svg('note'); $('#rNote').innerHTML = svg('note');
+$('#btnNotes').onclick = () => sheetNotes(null);
+$('#rNote').onclick = () => sheetNotes(R.story && R.story.id);
 $('#heroOrn').innerHTML = ORN;
 $('#rBack').innerHTML = svg('back'); $('#rNext').innerHTML = svg('skip');
 $('#rPrev').innerHTML = `<span style="display:block;transform:scaleX(-1)">${svg('chev')}</span>`; $('#rForw').innerHTML = svg('chev');
@@ -1071,15 +1254,15 @@ setPlaying(false);
 
 (async function boot() {
   try { db = await openDB(); } catch { db = null; }
-  const [st, im, mu, se] = await Promise.all(['stories', 'images', 'music', 'settings'].map(dbAll));
-  S.stories = st; S.images = new Map(im.map(x => [x.id, x.blob])); S.sig = new Map(im.filter(x => x.osz).map(x => [x.id, x.osz]));
+  const [st, im, mu, se, nt] = await Promise.all(['stories', 'images', 'music', 'settings', 'notes'].map(dbAll));
+  S.notes = nt; S.stories = st; S.images = new Map(im.map(x => [x.id, x.blob])); S.sig = new Map(im.filter(x => x.osz).map(x => [x.id, x.osz]));
   S.tracks = mu.sort((a, b) => natural(a.name, b.name));
   P = Object.assign({}, DEF, se.find(x => x.id === 'prefs') || {});
   delete P.id;
   LK.doc = se.find(x => x.id === 'lock') || null;
   LK.bio = se.find(x => x.id === 'bio') || null;
   LK.state = se.find(x => x.id === 'lockstate') || { id: 'lockstate', fails: 0, until: 0 };
-  if (!P.seeded && !S.stories.length) await seed();
+  if (await loadDemo()) await demoRun();
   applyTheme(); applyHome(); renderHome(); musicVol(); buildPad(); lockShow(LK.doc ? 'verify' : 'setup1');
   if (!db) toast('Aperçu : dans cet affichage, les histoires ne sont pas conservées entre deux visites.', 6000);
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch { /* ignoré */ }
