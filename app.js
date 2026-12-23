@@ -49,7 +49,7 @@ const PALETTES = {
 /* k = facteur de taille pour que chaque police de titre ait une présence comparable */
 const TITLE_FONTS = { 'Great Vibes': 1, 'Dancing Script': .85, 'Italiana': .72, 'Playfair Display': .58, 'Cormorant Garamond': .72 };
 const BODY_FONTS = ['Cormorant Garamond', 'EB Garamond', 'Lora', 'Playfair Display', 'Dancing Script'];
-const DEF = { title: 'Mes lectures', sub: '', lockName: 'Verso', palette: 'velours', tf: 'Great Vibes', bf: 'Cormorant Garamond', size: 21, lh: 1.55, hero: null, vol: .5, airy: true, seeded: false, fx: 'book', lockNow: false };
+const DEF = { title: 'Mes lectures', sub: '', lockName: 'Verso', palette: 'velours', tf: 'Great Vibes', bf: 'Cormorant Garamond', size: 21, lh: 1.55, hero: null, vol: .5, airy: true, seeded: false, fx: 'book', lockNow: false, musicOff: false };
 
 let P = { ...DEF };
 const S = { stories: [], images: new Map(), sig: new Map(), tracks: [], notes: [] };
@@ -450,7 +450,7 @@ function scheduleUnlock() {
     if (!LK.locked) toast('Une nouvelle histoire est disponible.', 5000);
   }, Math.min(next - Date.now() + 400, 2e9));
 }
-const VERSION = '1.3', VERSION_DATE = '19/12/2026';
+const VERSION = '1.4', VERSION_DATE = '24/12/2026';
 function renderHome() {
   $('#verNote').textContent = 'Version ' + VERSION + ' · ' + VERSION_DATE;
   const ul = $('#list'); ul.innerHTML = '';
@@ -727,7 +727,17 @@ function syncScope() {
   const next = pickTrack();
   rampVol(0, 450, () => playTrack(next, true));
 }
+/* à l'ouverture d'une histoire : la musique démarre, ou change de morceau si elle jouait déjà. Un arrêt volontaire est respecté. */
+function storyMusic() {
+  if (P.musicOff) return;
+  if (!S.tracks.length) { if (!M.playing) startGen(); return; }
+  stopGen(); clearInterval(rampT);
+  const next = pickTrack();
+  if (M.playing && M.cur && M.cur.id !== 'gen') rampVol(0, 450, () => playTrack(next, true));
+  else playTrack(next, true);
+}
 function musicToggle() {
+  P.musicOff = !!M.playing; savePrefs();
   if (M.playing) { M.a.pause(); stopGen(); setPlaying(false); return; }
   if (S.tracks.length) { if (M.cur && M.a.src) M.a.play().then(() => setPlaying(true)).catch(() => musicNext()); else musicNext(); }
   else startGen();
@@ -875,7 +885,7 @@ async function openStory(id) {
   if (isLocked(s)) { toast(`Cette histoire se dévoile ${fmtWhen(s.unlock)}.`, 4200); return; }
   if (s.fresh) { s.fresh = false; dbPut('stories', s); }
   R.story = s; R.keep = clamp(s.pos || 0, 0, 1);
-  M.scope = numOf(s.key); syncScope();
+  M.scope = numOf(s.key); storyMusic();
   $('#rTitle').textContent = s.title;
   $('#flow').innerHTML = flowHTML(s);
   $('#home').hidden = true; $('#reader').hidden = false;
